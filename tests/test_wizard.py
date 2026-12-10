@@ -157,6 +157,37 @@ class TestWritingEnvironmentAnswersBack:
         assert configured.bettercontact_api_key == ANSWERS["bettercontact_api_key"]
 
 
+class TestTheChildrenTogether:
+    """What neither child can see alone: both checks, in the wizard's order, on one `User`."""
+
+    @pytest.mark.xfail(strict=True, reason=(
+        "openoutsend 3.1.0 never names an operator the finder created without one; the fix "
+        "ships in the release after it — the pin bump to that release deletes this marker, "
+        "and strict makes the XPASS fail the suite until it does"))
+    def test_the_operator_the_finder_creates_signs_with_the_name_that_was_given(
+            self, configured):
+        """The finder runs first and writes the operator with an address and no name — it
+        has none to give. A sender that only ever *creates* the operator finds that row
+        already there, never reads `OUTSEND_OPERATOR_NAME`, and its agent writes as the
+        email's local part instead of the name this host stored and exported."""
+        from openoutsend.core.operator import seller_full_name
+        from openoutsend.emails.models import Mailbox
+        from openoutsend.errors import OutsendError
+
+        wizard.apply_to_environment(configured)
+        # Only the network is stubbed. The refused login stops the sender at its mailbox
+        # step, which runs after the operator step this test is about.
+        with patch("openoutfind.core.llm.verify_llm_credentials", return_value=None), \
+                patch("openoutsend.core.llm.verify_llm_credentials", return_value=None), \
+                patch("openoutfind.contacts.service.register_operator"), \
+                patch.object(Mailbox.objects, "create_verified",
+                             return_value=(None, "stubbed")), \
+                pytest.raises(OutsendError):
+            wizard._check_children()
+
+        assert seller_full_name() == "Ada Lovelace"
+
+
 class TestTheNewsletterDefault:
     """Jurisdiction-aware: no opt-in-marketing law, no question."""
 
