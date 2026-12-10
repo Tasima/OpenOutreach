@@ -7,6 +7,9 @@ its files private from the start.
 """
 import os
 import stat
+import subprocess
+import sys
+from pathlib import Path
 
 from openoutreach import __main__ as cli
 from openoutreach.settings import keep_private
@@ -55,6 +58,36 @@ def test_a_planted_symlink_is_not_followed(tmp_path):
     keep_private(tmp_path / "db.sqlite3", own_directory=False)
 
     assert _mode(someone_elses) == 0o644
+
+
+def test_a_store_it_cannot_reach_is_left_alone_rather_than_failing(tmp_path, monkeypatch):
+    """This runs at settings import: a store in a directory the caller cannot search must
+    surface as the verb's own error later, never as a traceback from here."""
+    def unreachable(*args, **kwargs):
+        raise PermissionError(13, "Permission denied")
+
+    monkeypatch.setattr(os, "open", unreachable)
+
+    keep_private(tmp_path / "db.sqlite3", own_directory=True)  # no raise
+
+
+def test_importing_the_settings_narrows_a_db_store_but_not_its_directory(tmp_path):
+    """The wiring, not just the helper: `--db` (OPENOUTREACH_DB) gets its file narrowed
+    and its directory — which could be `/tmp` — left exactly as it was."""
+    database = tmp_path / "db.sqlite3"
+    database.touch()
+    database.chmod(0o644)
+    tmp_path.chmod(0o755)
+
+    subprocess.run(
+        [sys.executable, "-c", "import openoutreach.settings"],
+        cwd=Path(__file__).resolve().parent.parent,
+        env={**os.environ, "OPENOUTREACH_DB": str(database)},
+        check=True,
+    )
+
+    assert _mode(database) == 0o600
+    assert _mode(tmp_path) == 0o755
 
 
 def test_every_invocation_creates_its_files_private(capsys):

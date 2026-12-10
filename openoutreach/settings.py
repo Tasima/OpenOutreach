@@ -61,8 +61,12 @@ def keep_private(database: Path, *, own_directory: bool) -> None:
     before this existed. The directory becomes 0700 only when it is this program's own: a
     `--db` can name a file in `/tmp`, and narrowing that directory would break everybody
     else on the machine. A symlink is never followed — on a shared directory somebody else
-    could have planted one — and a file that is not ours to change is left to its owner.
+    could have planted one — and anything that cannot be narrowed (absent, someone else's,
+    unreachable, a read-only filesystem) is left as it is: this runs at settings import, so
+    it must never be the reason a verb fails.
     """
+    if os.name != "posix":  # the modes below mean nothing to Windows ACLs
+        return
     if own_directory:
         _narrow(database.parent, 0o700)
     for suffix in ("", "-journal", "-wal", "-shm"):
@@ -70,12 +74,23 @@ def keep_private(database: Path, *, own_directory: bool) -> None:
 
 
 def _narrow(path: Path, mode: int) -> None:
-    if path.is_symlink():
+    """chmod *path* through a descriptor opened without following a link.
+
+    One open, then `fchmod` on what was opened: no window between checking for a link and
+    changing the mode, and no reliance on `chmod(follow_symlinks=False)`, which glibc
+    before 2.32 cannot do at all. Safe for the store because this runs before any
+    connection exists — closing a descriptor drops the process's SQLite locks on the file.
+    """
+    try:
+        descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError:
         return
     try:
-        path.chmod(mode)
-    except OSError:  # absent, someone else's, or a read-only filesystem
+        os.fchmod(descriptor, mode)
+    except OSError:
         pass
+    finally:
+        os.close(descriptor)
 
 
 STATE_DIR = state_dir(ROOT_DIR)
