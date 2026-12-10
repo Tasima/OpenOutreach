@@ -55,6 +55,10 @@ Three modules and one app, and nothing else.
     children read.
   - **`OUTSEND_HOME` is set here**, to this host's state dir. Left alone the sender would answer
     `~/.openoutsend` for its root — a second home appearing behind the operator's back.
+  - **`OPENOUTREACH_HOME` names the state dir outright**, and the Docker image sets it to the
+    mounted `/app/data`. The sender's Fernet `encryption.key` lives in the state dir; in a `--rm`
+    container's own filesystem it was a new key every run, and every stored secret (the mailbox
+    password) stopped opening on the second run. The finder's model cache lives there too.
   - **`DJANGO_ALLOW_ASYNC_UNSAFE`** is set by `openoutfind.defaults.allow_async_unsafe()` before
     `django.setup()`: the finder's agents drive async pydantic-ai from a sync boundary.
   - **The store is the operator's alone.** The answers row holds the mailbox's app password in
@@ -152,7 +156,8 @@ for), `tests/test_cli.py` (what the entry point decides before either child is a
 `tests/test_run.py` (`run` enrols what the finder found in the sender's cold sequence, then
 sends; what the sender then mails is its own test, `openoutsend/tests/test_end_to_end.py`), `tests/test_permissions.py` (the store is
 the operator's alone: 0600 file and sidecars, 0700 own directory, a `--db` directory never touched,
-umask 077 for every invocation).
+umask 077 for every invocation), `tests/test_state.py` (`OPENOUTREACH_HOME` moves the state dir —
+the sender's encryption key with it — and without it a checkout keeps its state beside the code).
 
 ## CI/CD
 

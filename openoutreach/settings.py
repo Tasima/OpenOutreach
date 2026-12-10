@@ -45,7 +45,16 @@ def state_dir(root: Path) -> Path:
     Both children make the same choice for the same reason — from a wheel the package
     directory is inside site-packages, which is no place for a CRM, a mail history or a
     model cache, and may not be writable.
+
+    `OPENOUTREACH_HOME` names it outright. The Docker image points it at the mounted
+    volume: the sender keeps its Fernet key here (`OUTSEND_HOME`, below), and a key left in
+    a `--rm` container's own filesystem is a new key every run — every secret stored with
+    the last one stops opening. The finder's model cache lives here too, so it stops being
+    downloaded again on every run.
     """
+    override = os.environ.get("OPENOUTREACH_HOME", "").strip()
+    if override:
+        return Path(override).expanduser()
     return root if (root / "manage.py").exists() else Path.home() / ".openoutreach"
 
 

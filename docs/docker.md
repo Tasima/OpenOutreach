@@ -34,7 +34,10 @@ docker run --pull always -it -v ~/.openoutreach/data:/app/data \
   stderr the same stream, and the CSV would arrive with the logs mixed into it.
 - `-v ~/.openoutreach/data:/app/data` persists everything on your host across restarts — one SQLite
   file holding the leads, the walk, the mail log and the answers onboarding was given. The image
-  sets `OPENOUTREACH_DB=/app/data/db.sqlite3`.
+  sets `OPENOUTREACH_DB=/app/data/db.sqlite3`, and `OPENOUTREACH_HOME=/app/data` so the rest of
+  the install's state lives there too — the sender's `encryption.key` above all. Back that key up
+  with the database: the mailbox password is stored encrypted with it, and a database without its
+  key cannot open the password again.
 
 There are **no ports to publish** — there is no web server of its own and no browser to watch.
 (To see what it found, read *Look at what it found* below.)
