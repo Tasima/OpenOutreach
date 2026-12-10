@@ -58,12 +58,18 @@ whatever schedules things on that host. A systemd timer firing hourly:
 Type=oneshot
 # The CSV is every lead's name and address: readable by this unit's user alone.
 UMask=0077
-ExecStart=/usr/bin/docker run --rm -v /srv/openoutreach:/app/data \
-  ghcr.io/eracle/openoutreach:latest 10 emails
-# truncate, never append: each run prints the whole store, so appending would repeat
-# every lead once per run (systemd 248+; on older systemd redirect in a wrapper script).
-StandardOutput=truncate:/srv/openoutreach/leads.csv
+# Each run prints the whole store, so the newest file *replaces* the last — never append.
+# It is written aside and moved into place only if the run printed anything, so a run that
+# fails before its first row keeps the last good file. ($$ is systemd's escape for $.)
+ExecStart=/bin/sh -c 'docker run --rm -v /srv/openoutreach:/app/data \
+  ghcr.io/eracle/openoutreach:latest 10 emails > /srv/openoutreach-export/leads.csv.tmp; \
+  status=$$?; [ -s /srv/openoutreach-export/leads.csv.tmp ] && \
+  mv /srv/openoutreach-export/leads.csv.tmp /srv/openoutreach-export/leads.csv; exit $$status'
 ```
+
+The CSV goes to its own directory (`/srv/openoutreach-export`, owned by the unit's user), not
+into the mounted store: the container keeps `/srv/openoutreach` to itself, readable by uid 1000
+alone.
 
 Exit 0 means the goal was met; non-zero means it stopped short and said why on stderr, which the
 journal will have. Stopping it is `docker stop`, and data persists in the mounted directory —
