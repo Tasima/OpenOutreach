@@ -57,6 +57,11 @@ Three modules and one app, and nothing else.
     `~/.openoutsend` for its root — a second home appearing behind the operator's back.
   - **`DJANGO_ALLOW_ASYNC_UNSAFE`** is set by `openoutfind.defaults.allow_async_unsafe()` before
     `django.setup()`: the finder's agents drive async pydantic-ai from a sync boundary.
+  - **The store is the operator's alone.** The answers row holds the mailbox's app password in
+    plaintext beside every lead, so `keep_private()` narrows the file and its sidecars to 0600 on
+    every settings import (no-follow, never raising) and the *default* data directory to 0700 —
+    never the directory a `--db` names, which could be `/tmp`. `main()` sets umask 077 first, so
+    whatever either child writes for this operator is created private.
 - **`config/models.py` — the one model, and the two vocabularies.** `SiteConfig` is a singleton
   holding every answer a person gave, and `export()` renders it as `OPENOUTFIND_*` + `OUTSEND_*`.
   Two maps, `FINDER_ENV` and `SENDER_ENV`, keyed by field — **never merged**, because most fields
@@ -145,7 +150,9 @@ would be the fork this project just deleted. What is tested is only what neither
 alone — `tests/test_registry.py` (both app sets in one registry), `tests/test_wizard.py` (the row, the export into two vocabularies, and what is asked
 for), `tests/test_cli.py` (what the entry point decides before either child is asked anything),
 `tests/test_run.py` (`run` enrols what the finder found in the sender's cold sequence, then
-sends; what the sender then mails is its own test, `openoutsend/tests/test_end_to_end.py`).
+sends; what the sender then mails is its own test, `openoutsend/tests/test_end_to_end.py`), `tests/test_permissions.py` (the store is
+the operator's alone: 0600 file and sidecars, 0700 own directory, a `--db` directory never touched,
+umask 077 for every invocation).
 
 ## CI/CD
 
