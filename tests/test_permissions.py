@@ -11,6 +11,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 from openoutreach import __main__ as cli
 from openoutreach.settings import keep_private
 
@@ -69,6 +71,64 @@ def test_a_store_it_cannot_reach_is_left_alone_rather_than_failing(tmp_path, mon
     monkeypatch.setattr(os, "open", unreachable)
 
     keep_private(tmp_path / "db.sqlite3", own_directory=True)  # no raise
+
+
+def test_a_db_that_names_a_directory_is_not_narrowed_as_if_it_were_the_store(tmp_path):
+    """`--db ~/somedir` must surface as Django's "unable to open", not lock the operator
+    out of their own directory by giving it a file's 0600."""
+    named = tmp_path / "somedir"
+    named.mkdir()
+    named.chmod(0o755)
+
+    keep_private(named, own_directory=False)
+
+    assert _mode(named) == 0o755
+
+
+def test_a_db_that_names_no_file_is_not_an_error_here(tmp_path, monkeypatch):
+    """`--db .` has an empty name; deriving the sidecars from it must not raise at import."""
+    monkeypatch.chdir(tmp_path)
+
+    keep_private(Path("."), own_directory=False)  # no raise
+
+
+def test_a_fifo_planted_as_a_sidecar_neither_blocks_nor_changes(tmp_path):
+    """Opening a FIFO without O_NONBLOCK waits for a writer forever, and chmodding it is
+    not this program's business. A subprocess with a timeout, so a regression fails the
+    test rather than hanging the suite."""
+    fifo = tmp_path / "db.sqlite3-wal"
+    os.mkfifo(fifo, 0o644)
+
+    subprocess.run(
+        [sys.executable, "-c",
+         "import sys; from pathlib import Path; from openoutreach.settings import keep_private;"
+         " keep_private(Path(sys.argv[1]), own_directory=False)", str(tmp_path / "db.sqlite3")],
+        cwd=Path(__file__).resolve().parent.parent,
+        check=True,
+        timeout=60,
+    )
+
+    assert _mode(fifo) == 0o644
+
+
+@pytest.mark.skipif(os.name != "posix" or os.geteuid() == 0,
+                    reason="root searches any directory whatever its mode")
+def test_importing_the_settings_with_an_unsearchable_store_does_not_fail(tmp_path):
+    """The real thing the mocked test above stands in for: a store under a directory the
+    caller cannot search is the verb's error to report, never the settings import's."""
+    locked = tmp_path / "locked"
+    locked.mkdir()
+    locked.chmod(0)
+    try:
+        subprocess.run(
+            [sys.executable, "-c", "import openoutreach.settings"],
+            cwd=Path(__file__).resolve().parent.parent,
+            env={**os.environ, "OPENOUTREACH_DB": str(locked / "db.sqlite3")},
+            check=True,
+            timeout=60,
+        )
+    finally:
+        locked.chmod(0o700)
 
 
 def test_importing_the_settings_narrows_a_db_store_but_not_its_directory(tmp_path):

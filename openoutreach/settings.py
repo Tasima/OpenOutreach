@@ -27,6 +27,7 @@ belongs in a child repo, released, then re-pinned.
 from __future__ import annotations
 
 import os
+import stat
 from pathlib import Path
 
 from openoutfind import defaults as find_defaults
@@ -72,18 +73,23 @@ def keep_private(database: Path, *, own_directory: bool) -> None:
     else on the machine. A symlink is never followed — on a shared directory somebody else
     could have planted one — and anything that cannot be narrowed (absent, someone else's,
     unreachable, a read-only filesystem) is left as it is: this runs at settings import, so
-    it must never be the reason a verb fails.
+    it must never be the reason a verb fails. Only what each name is meant to be is
+    narrowed — a regular file for the store and its sidecars, a directory for its own —
+    so a `--db` that names a directory, or a FIFO planted as a sidecar, keeps its mode.
     """
     if os.name != "posix":  # the modes below mean nothing to Windows ACLs
         return
+    if not database.name:  # `--db .` names no file; Django says so, not this
+        return
     if own_directory:
-        _narrow(database.parent, 0o700)
+        _narrow(database.parent, 0o700, stat.S_ISDIR)
     for suffix in ("", "-journal", "-wal", "-shm"):
-        _narrow(database.with_name(database.name + suffix), 0o600)
+        _narrow(database.with_name(database.name + suffix), 0o600, stat.S_ISREG)
 
 
-def _narrow(path: Path, mode: int) -> None:
-    """chmod *path* through a descriptor opened without following a link.
+def _narrow(path: Path, mode: int, is_kind) -> None:
+    """chmod *path* through a descriptor opened without following a link, when what was
+    opened passes *is_kind* (`stat.S_ISREG` or `stat.S_ISDIR`).
 
     One open, then `fchmod` on what was opened: no window between checking for a link and
     changing the mode, and no reliance on `chmod(follow_symlinks=False)`, which glibc
@@ -95,7 +101,8 @@ def _narrow(path: Path, mode: int) -> None:
     except OSError:
         return
     try:
-        os.fchmod(descriptor, mode)
+        if is_kind(os.fstat(descriptor).st_mode):
+            os.fchmod(descriptor, mode)
     except OSError:
         pass
     finally:

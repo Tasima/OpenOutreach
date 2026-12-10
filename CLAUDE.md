@@ -63,7 +63,7 @@ Three modules and one app, and nothing else.
     `django.setup()`: the finder's agents drive async pydantic-ai from a sync boundary.
   - **The store is the operator's alone.** The answers row holds the mailbox's app password in
     plaintext beside every lead, so `keep_private()` narrows the file and its sidecars to 0600 on
-    every settings import (no-follow, never raising) and the *default* data directory to 0700 —
+    every settings import (no-follow, never raising, and only a regular file or the own directory — never a FIFO or a `--db` that names a directory) and the *default* data directory to 0700 —
     never the directory a `--db` names, which could be `/tmp`. `main()` sets umask 077 first, so
     whatever either child writes for this operator is created private.
 - **`config/models.py` — the one model, and the two vocabularies.** `SiteConfig` is a singleton
