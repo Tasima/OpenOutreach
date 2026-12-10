@@ -53,6 +53,13 @@ def onboard(product_docs: str | None = None, target: str | None = None) -> None:
     written, the row has to be written before it can be exported, and both children check
     what they were given only once the environment carries it.
 
+    **What was typed is kept before the children check it; what was exported, only
+    after.** A typed answer is saved first so that setup resumes where it stopped. An
+    exported one is already in the environment for this run and needs no row to reach the
+    children — and once on the row it is never overruled and its block counts as
+    answered, so a key a child refused would be remembered for good with nothing left to
+    ask for it again.
+
     ``product_docs`` / ``target`` are file paths — a product description is a page of
     markdown, and shell-quoting one is a way to corrupt it quietly.
     """
@@ -64,11 +71,13 @@ def onboard(product_docs: str | None = None, target: str | None = None) -> None:
     config = SiteConfig.load()
     _read_files(config, product_docs, target)
     _ask_what_is_missing(config)
-    _write_back_from_environment(config)
     config.save()
 
     apply_to_environment(config)
     _check_children()
+
+    _write_back_from_environment(config)
+    config.save()
 
 
 def apply_to_environment(config: SiteConfig) -> None:
@@ -91,35 +100,42 @@ def _ask_what_is_missing(config: SiteConfig) -> None:
     children report one, as the variable that would supply it. That keeps one vocabulary
     across all three programs: whatever a person is asked here, an agent sets there.
     """
-    missing = [field for field in _REQUIRED if not _answered(config, field)]
-    if not missing:
+    unanswered = [
+        (ask, missing)
+        for ask, required in _BLOCKS
+        if (missing := [field for field in required if not _answered(config, field)])
+    ]
+    if not unanswered:
         return
 
     if not sys.stdin.isatty():
         raise SystemExit(
             "error: onboarding_incomplete: nobody to ask, and this install has not been "
-            "told: " + ", ".join(_variables_for(missing)))
+            "told: " + ", ".join(
+                _variables_for(field for _, missing in unanswered for field in missing)))
 
     _say(_INTRO)
-    for field in missing:
-        _ASK[field](config)
+    for ask, _ in unanswered:
+        ask(config)
     config.newsletter = _newsletter_default(config)
 
 
 def _write_back_from_environment(config: SiteConfig) -> None:
     """Copy an environment answer onto the row wherever the row itself is still blank.
 
-    The mirror image of `_answered()`: same field list, same `FINDER_ENV` /
-    `SENDER_ENV` lookup, opposite direction. An operator who answered by exporting
-    variables instead of typing at a prompt still gets those answers remembered — the
-    same promise a typed answer gets — without touching `apply_to_environment`'s
+    The mirror image of `_answered()`: the same `_from_environment` lookup, opposite
+    direction — over **every** field either child is handed, not only the ones that decide
+    whether a block is asked. A block skipped because its first answer was exported was
+    skipped whole, so the key, the password and the host it never asked for have to be
+    remembered with that answer, or the next run without the export has a model and no
+    key. An operator who answered by exporting variables instead of typing at a prompt
+    gets the same promise a typed answer gets, without touching `apply_to_environment`'s
     `setdefault`, which stays row → environment only.
     """
-    for field in _REQUIRED:
+    for field in _REMEMBERED:
         if getattr(config, field):
             continue
-        variable = FINDER_ENV.get(field) or SENDER_ENV.get(field)
-        value = os.environ.get(variable, "").strip() if variable else ""
+        value = _from_environment(field)
         if value:
             setattr(config, field, value)
 
@@ -217,17 +233,30 @@ def _ask_mailbox(config: SiteConfig) -> None:
         "A link to book a call, if you have one (blank to skip)", required=False)
 
 
-#: What an install cannot run without, in the order it is asked for. Each key names the
-#: block of questions that fills it, so a partially-answered install resumes at the block
-#: it stopped in rather than at the beginning.
-_ASK = {
-    "product_docs": _ask_campaign,
-    "ai_model": _ask_llm,
-    "bettercontact_api_key": _ask_bettercontact,
-    "operator_email": _ask_operator,
-    "mailbox_address": _ask_mailbox,
-}
-_REQUIRED = tuple(_ASK)
+#: What an install cannot run without, in the order it is asked for: each block of
+#: questions, and the fields it has to leave answered before it may be skipped. A
+#: partially-answered install resumes at the block it stopped in, and a block is asked
+#: whole when any of its fields is missing.
+#:
+#: **A field is listed only if a child reads it from the environment on every run and
+#: stores none of it** — the campaign and the model's key, which both children require on
+#: each pass. Such a field cannot stop an install that works, since one missing it already
+#: fails the child's own check. A field a child stores once is that child's to ask for:
+#: the sender keeps the mailbox after one SMTP login and never reads its password again,
+#: so requiring it here would stop every headless `run` on an install whose box is
+#: connected, over a value nothing would read.
+_BLOCKS = (
+    (_ask_campaign, ("product_docs", "campaign_target")),
+    (_ask_llm, ("ai_model", "llm_api_key")),
+    (_ask_bettercontact, ("bettercontact_api_key",)),
+    (_ask_operator, ("operator_email",)),
+    (_ask_mailbox, ("mailbox_address",)),
+)
+
+#: Every field either child is handed, once each, for write-back. `newsletter` is a
+#: boolean and has its own branch there.
+_REMEMBERED = tuple(field for field in dict.fromkeys([*FINDER_ENV, *SENDER_ENV])
+                    if field != "newsletter")
 
 
 def _answered(config: SiteConfig, field: str) -> bool:
@@ -237,20 +266,23 @@ def _answered(config: SiteConfig, field: str) -> bool:
     have already given; asking for it again at a prompt would be this program failing to
     notice it was told.
     """
-    if getattr(config, field):
-        return True
-    variable = FINDER_ENV.get(field) or SENDER_ENV.get(field)
-    return bool(variable and os.environ.get(variable, "").strip())
+    return bool(getattr(config, field)) or bool(_from_environment(field))
+
+
+def _from_environment(field: str) -> str:
+    """The value the environment gives a field, stripped — "" when it gives none."""
+    variable = _variable_for(field)
+    return os.environ.get(variable, "").strip() if variable else ""
+
+
+def _variable_for(field: str) -> str | None:
+    """The one variable a field is looked up under: the finder's name, else the sender's."""
+    return FINDER_ENV.get(field) or SENDER_ENV.get(field)
 
 
 def _variables_for(fields) -> list[str]:
     """The variables a headless install would set instead of answering these questions."""
-    names = []
-    for field in fields:
-        variable = FINDER_ENV.get(field) or SENDER_ENV.get(field)
-        if variable:
-            names.append(variable)
-    return names
+    return [variable for field in fields if (variable := _variable_for(field))]
 
 
 def _newsletter_default(config: SiteConfig) -> bool:

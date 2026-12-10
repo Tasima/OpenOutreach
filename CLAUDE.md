@@ -69,10 +69,18 @@ Three modules and one app, and nothing else.
 - **`wizard.py` — one onboarding.** Migrate → ask for whatever is still missing → save the row →
   `apply_to_environment` → let each child check what it was handed (`openoutfind.core.readiness`
   and `openoutsend.first_run`, unchanged and unwrapped, so there is one place that knows what a
-  find needs and one that knows what a send needs). Three rules:
+  find needs and one that knows what a send needs) → write back what the environment answered and
+  save again. Four rules:
   - **Ask only what is missing, and never twice.** A question is skipped when the row answers it
     *or the environment already carries it* — an operator who exported their own variables has
-    already given that answer.
+    already given that answer. A block (`_BLOCKS`) is skipped only when every field it lists is
+    known, and it lists only what a child reads from the environment on **every** run (the
+    campaign, the model and its key) — never what a child stores once, like the mailbox password,
+    or a connected install would be stopped over a value nothing reads.
+  - **Write-back covers every exported field, and runs after the children's checks.** A block
+    skipped because its first answer was exported was skipped whole, so all of it is remembered —
+    but only once both children accepted it: write-back never overrules the row, so a refused key
+    written back would stay for good with nothing left to ask for it again.
   - **`apply_to_environment` uses `setdefault`.** A variable set for this run was set on purpose;
     a stored answer quietly reverting it is exactly the failure the children's own "the environment
     seeds, it never reverts" rule existed to prevent.

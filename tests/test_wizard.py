@@ -130,6 +130,38 @@ class TestWhatItAsksFor:
 
         wizard._ask_what_is_missing(_answered_except("bettercontact_api_key"))  # no raise
 
+    def test_a_model_without_its_key_names_the_key_headless(self, db, monkeypatch):
+        """A block is answered only when what a child reads every run is known — and the
+        variable named is the one that is missing, not the block's first."""
+        monkeypatch.setattr("sys.stdin.isatty", lambda: False)
+
+        with pytest.raises(SystemExit) as raised:
+            wizard._ask_what_is_missing(_answered_except("llm_api_key"))
+
+        message = str(raised.value)
+        assert "OPENOUTFIND_LLM_API_KEY" in message
+        assert "OPENOUTFIND_AI_MODEL" not in message
+
+    def test_a_model_without_its_key_is_asked_the_whole_block_again(self, db, monkeypatch):
+        monkeypatch.setattr("sys.stdin.isatty", lambda: True)
+        monkeypatch.setattr(wizard, "_ask", lambda *args, **kwargs: ANSWERS["ai_model"])
+        monkeypatch.setattr(wizard, "_ask_secret", lambda *args, **kwargs: "sk-typed-again")
+        monkeypatch.setattr("openoutfind.core.llm.verify_llm_credentials",
+                            lambda *args, **kwargs: None)
+        config = _answered_except("llm_api_key")
+
+        wizard._ask_what_is_missing(config)
+
+        assert config.llm_api_key == "sk-typed-again"
+
+    def test_a_mailbox_without_its_password_is_not_asked_again(self, db, monkeypatch):
+        """The sender stores the box once and never reads the password again, so a row
+        missing it is not a reason to stop a run whose box is already connected — the
+        sender names the variable itself when it does need it."""
+        monkeypatch.setattr("sys.stdin.isatty", lambda: False)
+
+        wizard._ask_what_is_missing(_answered_except("mailbox_password"))  # no raise
+
 
 class TestWritingEnvironmentAnswersBack:
     """An agent that answers by exporting, not typing, still gets remembered once."""
@@ -141,6 +173,36 @@ class TestWritingEnvironmentAnswersBack:
         wizard._write_back_from_environment(config)
 
         assert config.bettercontact_api_key == "from-the-agent"
+
+    def test_a_model_and_its_key_are_both_remembered(self, db, monkeypatch):
+        """The block was skipped because the model was exported; the key it skipped
+        asking for has to be remembered with it, or the next run has a model and no key."""
+        config = _answered_except("ai_model", "llm_api_key")
+        monkeypatch.setenv("OPENOUTFIND_AI_MODEL", "openai:gpt-4o")
+        monkeypatch.setenv("OPENOUTFIND_LLM_API_KEY", "sk-from-the-agent")
+
+        wizard._write_back_from_environment(config)
+
+        assert config.ai_model == "openai:gpt-4o"
+        assert config.llm_api_key == "sk-from-the-agent"
+
+    def test_a_mailbox_and_its_password_are_both_remembered(self, db, monkeypatch):
+        config = _answered_except("mailbox_address", "mailbox_password")
+        monkeypatch.setenv("OUTSEND_MAILBOX_ADDRESS", "box@example.com")
+        monkeypatch.setenv("OUTSEND_MAILBOX_PASSWORD", "app-password-from-the-agent")
+
+        wizard._write_back_from_environment(config)
+
+        assert config.mailbox_address == "box@example.com"
+        assert config.mailbox_password == "app-password-from-the-agent"
+
+    def test_an_optional_answer_is_remembered_too(self, configured, monkeypatch):
+        """A non-Google box is its host as much as its password."""
+        monkeypatch.setenv("OUTSEND_SMTP_HOST", "smtp.example.com")
+
+        wizard._write_back_from_environment(configured)
+
+        assert configured.smtp_host == "smtp.example.com"
 
     def test_the_newsletter_is_written_back_too(self, configured, monkeypatch):
         monkeypatch.setenv("OPENOUTFIND_NEWSLETTER", "true")
@@ -155,6 +217,58 @@ class TestWritingEnvironmentAnswersBack:
         wizard._write_back_from_environment(configured)
 
         assert configured.bettercontact_api_key == ANSWERS["bettercontact_api_key"]
+
+
+class TestKeepingOnlyAcceptedAnswers:
+    """An exported answer reaches the row only once both children have accepted it.
+
+    Write-back never overrules the row, so a refused key that got remembered would stay
+    remembered — and its block would count as answered, so nothing would ask again.
+    """
+
+    @pytest.fixture
+    def headless_and_exported(self, db, monkeypatch):
+        monkeypatch.setattr("sys.stdin.isatty", lambda: False)
+        monkeypatch.setattr("django.core.management.call_command", lambda *a, **kw: None)
+        for variable, value in (
+            ("OPENOUTFIND_PRODUCT_DOCS", ANSWERS["product_docs"]),
+            ("OPENOUTFIND_CAMPAIGN_TARGET", ANSWERS["campaign_target"]),
+            ("OPENOUTFIND_AI_MODEL", ANSWERS["ai_model"]),
+            ("OPENOUTFIND_LLM_API_KEY", "sk-exported"),
+            ("OPENOUTFIND_BETTERCONTACT_API_KEY", "bc-exported"),
+            ("OPENOUTFIND_OPERATOR_EMAIL", ANSWERS["operator_email"]),
+            ("OUTSEND_MAILBOX_ADDRESS", ANSWERS["mailbox_address"]),
+        ):
+            monkeypatch.setenv(variable, value)
+
+    def test_an_answer_a_child_refused_is_not_remembered(self, headless_and_exported,
+                                                        monkeypatch):
+        monkeypatch.setattr(wizard, "_check_children", _refuse_credentials)
+
+        with pytest.raises(_Refused):
+            wizard.onboard()
+
+        row = SiteConfig.objects.get(pk=1)
+        assert row.llm_api_key == ""
+        assert row.bettercontact_api_key == ""
+
+    def test_an_answer_both_children_accepted_is_remembered(self, headless_and_exported,
+                                                           monkeypatch):
+        monkeypatch.setattr(wizard, "_check_children", lambda: None)
+
+        wizard.onboard()
+
+        row = SiteConfig.objects.get(pk=1)
+        assert row.llm_api_key == "sk-exported"
+        assert row.bettercontact_api_key == "bc-exported"
+
+
+class _Refused(Exception):
+    pass
+
+
+def _refuse_credentials():
+    raise _Refused("the model refused these credentials")
 
 
 class TestTheNewsletterDefault:
