@@ -1,7 +1,18 @@
 """What the entry point decides before either child is asked anything."""
+import os
+
 import pytest
 
 from openoutreach import __main__ as cli
+
+
+@pytest.fixture(autouse=True)
+def _keep_the_test_runners_umask():
+    """`main()` narrows the process umask; give the rest of the suite its own back."""
+    before = os.umask(0o022)
+    os.umask(before)
+    yield
+    os.umask(before)
 
 
 def test_the_db_flag_comes_off_before_django_sees_it():

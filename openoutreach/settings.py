@@ -49,12 +49,43 @@ def state_dir(root: Path) -> Path:
     return root if (root / "manage.py").exists() else Path.home() / ".openoutreach"
 
 
+def keep_private(database: Path, *, own_directory: bool) -> None:
+    """Leave the store readable by the operator alone.
+
+    The answers row holds the mailbox's app password and both paid keys in plaintext, beside
+    every lead's name and address, and SQLite creates its files 0644 under the usual umask —
+    so any account that can reach the directory could read all of it. Encrypting the values
+    would not help: the key would have to live beside them. The files are what is closed.
+
+    The file and its sidecars become 0600 on every run, which also closes an install made
+    before this existed. The directory becomes 0700 only when it is this program's own: a
+    `--db` can name a file in `/tmp`, and narrowing that directory would break everybody
+    else on the machine. A symlink is never followed — on a shared directory somebody else
+    could have planted one — and a file that is not ours to change is left to its owner.
+    """
+    if own_directory:
+        _narrow(database.parent, 0o700)
+    for suffix in ("", "-journal", "-wal", "-shm"):
+        _narrow(database.with_name(database.name + suffix), 0o600)
+
+
+def _narrow(path: Path, mode: int) -> None:
+    if path.is_symlink():
+        return
+    try:
+        path.chmod(mode)
+    except OSError:  # absent, someone else's, or a read-only filesystem
+        pass
+
+
 STATE_DIR = state_dir(ROOT_DIR)
 
 # `--db PATH` sets OPENOUTREACH_DB. One file: the finder's leads and the sender's mail log
 # are rows in the same store, which is the whole point of hosting both app sets here.
-DATABASE_PATH = Path(os.environ.get("OPENOUTREACH_DB") or STATE_DIR / "data" / "db.sqlite3").expanduser()
+DEFAULT_DATABASE_PATH = STATE_DIR / "data" / "db.sqlite3"
+DATABASE_PATH = Path(os.environ.get("OPENOUTREACH_DB") or DEFAULT_DATABASE_PATH).expanduser()
 DATABASE_PATH.parent.mkdir(parents=True, exist_ok=True)
+keep_private(DATABASE_PATH, own_directory=DATABASE_PATH == DEFAULT_DATABASE_PATH)
 
 # Left alone, the sender would answer `~/.openoutsend` for its root — a second home
 # appearing behind the operator's back for prompt lines nobody would think to look for.
