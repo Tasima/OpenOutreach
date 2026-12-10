@@ -37,7 +37,7 @@ docker run --pull always -it -v ~/.openoutreach/data:/app/data \
   sets `OPENOUTREACH_DB=/app/data/db.sqlite3`.
 
 There are **no ports to publish** — there is no web server of its own and no browser to watch.
-(To browse your CRM, run the Django Admin separately; see below.)
+(To see what it found, read *Look at what it found* below.)
 
 ### Available Tags
 
@@ -56,9 +56,13 @@ whatever schedules things on that host. A systemd timer firing hourly:
 # openoutreach.service — pair with a .timer of your choosing
 [Service]
 Type=oneshot
+# The CSV is every lead's name and address: readable by this unit's user alone.
+UMask=0077
 ExecStart=/usr/bin/docker run --rm -v /srv/openoutreach:/app/data \
   ghcr.io/eracle/openoutreach:latest 10 emails
-StandardOutput=append:/srv/openoutreach/leads.csv
+# truncate, never append: each run prints the whole store, so appending would repeat
+# every lead once per run (systemd 248+; on older systemd redirect in a wrapper script).
+StandardOutput=truncate:/srv/openoutreach/leads.csv
 ```
 
 Exit 0 means the goal was met; non-zero means it stopped short and said why on stderr, which the
