@@ -5,3 +5,8 @@
 .idea
 __pycache__
 .vscode
+# The operator's store and secrets: a checkout's `data/` is the live CRM (the answers row
+# holds the mailbox's app password), and `COPY . /src` would bake it into the build stage.
+data/
+.env
+*.sqlite3*
