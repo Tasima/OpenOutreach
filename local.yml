@@ -8,7 +8,10 @@ services:
     build:
       context: .
       dockerfile: ./compose/openoutreach/Dockerfile
-    restart: unless-stopped
+    # Never restart: the job is bounded and exits when its goal is met. A restart policy
+    # would rerun it back to back forever — the unbounded process this project removed,
+    # spending LLM and provider calls on every pass. Schedule runs with a timer instead.
+    restart: "no"
     stdin_open: true
     tty: true
     environment:

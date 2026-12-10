@@ -40,6 +40,9 @@ RUN sed -i 's/\r$//g' /entrypoint /start && chmod +x /entrypoint /start
 # The package lives in the venv, so the CRM cannot default to a path beside the
 # code. Name it explicitly: /app/data is the volume operators already mount.
 ENV OPENOUTREACH_DB=/app/data/db.sqlite3
+# Everything else the install keeps goes on the same volume — above all the sender's
+# encryption key, which must outlive the container or the secrets stored with it are lost.
+ENV OPENOUTREACH_HOME=/app/data
 
 ENTRYPOINT ["/entrypoint"]
 CMD ["/start"]

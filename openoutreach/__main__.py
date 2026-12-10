@@ -100,6 +100,10 @@ def extract_db_path(argv):
 
 def main(argv=None):
     """Answer the invocation, in this process, whichever child owns the verb."""
+    # Before anything creates a file: the store holds the mailbox's password beside every
+    # lead, and what either child writes for this operator is theirs alone. The existing
+    # files are narrowed by `settings.keep_private`; this covers the ones not yet made.
+    os.umask(0o077)
     argv, db_path = extract_db_path(list(sys.argv if argv is None else argv))
     if wants_the_overview(argv):
         print(OVERVIEW, end="")

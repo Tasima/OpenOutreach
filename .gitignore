@@ -5,6 +5,10 @@ __pycache__/
 .vscode
 .dockerignore
 .env
+# The sender's Fernet key (and its write-in-progress temp file): in a checkout the state
+# dir is the checkout root, so this is where it lands. Losing it loses the stored secrets.
+/encryption.key
+/.key-*
 
 /.coverage
 /venv/
